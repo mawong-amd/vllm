@@ -1336,10 +1336,16 @@ class AiterFlashAttentionImpl(AttentionImpl):
             unified_attention,
         )
 
-        # Split-K scratch, sized for this call; up to 128 Q-block x KV-head
-        # programs the 2D grid would under-fill the GPU (as in TRITON_ATTN).
+        # Split-K scratch, sized for this call. The 2D grid has one program per
+        # Q block and KV head. It under-fills the GPU below 128 of them (as in
+        # TRITON_ATTN), and when each has many keys to read, split-K stays
+        # faster until there are several programs per CU.
         num_tokens, num_heads, _ = query.shape
-        seq_threshold_3d = 128 // self.num_kv_heads
+        window = self.sliding_window[0] + 1
+        num_programs = 128
+        if window <= 0 or window >= 1024:
+            num_programs = 3 * current_platform.num_compute_units()
+        seq_threshold_3d = num_programs // self.num_kv_heads
         num_segments = 16
         segm_output: torch.Tensor | None = None
         segm_max: torch.Tensor | None = None
